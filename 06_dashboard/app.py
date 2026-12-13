@@ -5,7 +5,7 @@
 Reads only our own outputs (no raw Freddie Mac data):
   02_mapreduce/results/mr_rates.tsv, mr_transitions.tsv   (Hadoop Streaming jobs)
   05_model/mllib_results.json                             (Spark MLlib on Dataproc)
-  05_model/results/, results_macro/                       (XGBoost + GRU, metrics, saved models)
+  05_model/results/, results_macro/, results_dq/                      (XGBoost + GRU, metrics, saved models)
   04_macro/macro_state_month.csv, 07_hive/results/        (macro table, Hive query outputs)
 """
 import json
@@ -22,6 +22,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 MR = os.path.join(ROOT, "02_mapreduce", "results")
 RES = os.path.join(ROOT, "05_model", "results")
 RES_MACRO = os.path.join(ROOT, "05_model", "results_macro")
+RES_DQ = os.path.join(ROOT, "05_model", "results_dq")
 HIVE = os.path.join(ROOT, "07_hive", "results")
 MACRO_CSV = os.path.join(ROOT, "04_macro", "macro_state_month.csv")
 STATES = ["C", "30", "60", "90+", "PREPAID", "DEFAULT", "OTHER"]
@@ -170,26 +171,33 @@ with tab_models:
     show = me.pivot_table(index="test", columns="model", values=["roc_auc", "pr_auc"], sort=False).round(3)
     st.dataframe(show, width="stretch")
 
-    if os.path.exists(f"{RES_MACRO}/metrics.csv"):
-        st.subheader("Adding macro features (XGBoost and GRU)")
-        a_ = pd.read_csv(f"{RES}/metrics.csv")
-        b_ = pd.read_csv(f"{RES_MACRO}/metrics.csv")
+    runs = [(lbl, f"{d}/metrics.csv") for lbl, d in
+            [("base", RES), ("+ macro", RES_MACRO), ("+ macro + state dq", RES_DQ)] if os.path.exists(f"{d}/metrics.csv")]
+    if len(runs) > 1:
+        st.subheader("Adding macro and state delinquency features (XGBoost and GRU)")
         k = ["experiment", "model", "test"]
-        cmp_ = a_.merge(b_, on=k, suffixes=("", " + macro")).query("experiment == @exp")
-        cols = ["model", "test", "default_rate", "mean_pred", "mean_pred + macro", "roc_auc", "roc_auc + macro",
-                "pr_auc", "pr_auc + macro"]
-        show_ = cmp_[cols].copy()
-        for c_ in ["default_rate", "mean_pred", "mean_pred + macro"]:
-            show_[c_] = (100 * show_[c_]).round(2).astype(str) + "%"
-        st.dataframe(show_.round(3).rename(columns={"default_rate": "actual default", "mean_pred": "predicted",
-                                                    "mean_pred + macro": "predicted + macro"}),
+        cmp_ = None
+        for lbl, f in runs:
+            x = pd.read_csv(f)[k + ["default_rate", "mean_pred", "roc_auc", "pr_auc"]].rename(
+                columns={c: f"{c} ({lbl})" for c in ["mean_pred", "roc_auc", "pr_auc"]})
+            cmp_ = x if cmp_ is None else cmp_.merge(x.drop(columns="default_rate"), on=k)
+        cmp_ = cmp_.query("experiment == @exp").drop(columns="experiment")
+        for c_ in [c for c in cmp_ if c.startswith(("default_rate", "mean_pred"))]:
+            cmp_[c_] = (100 * cmp_[c_]).round(2).astype(str) + "%"
+        order = ["model", "test", "default_rate"] + [f"{m} ({lbl})" for m in ["mean_pred", "roc_auc", "pr_auc"]
+                                                     for lbl, _ in runs]
+        st.dataframe(cmp_[order].round(3).rename(columns=lambda c: c.replace("default_rate", "actual default")
+                                                 .replace("mean_pred", "predicted")),
                      hide_index=True, width="stretch")
-        st.caption("Macro features: house price change since origination, mark-to-market LTV, state unemployment "
-                   "and its 12-month change, mortgage rate and refinance incentive. Only data published by the "
-                   "observation month is used.")
+        st.caption("Macro: house price change since origination, mark-to-market LTV, state unemployment and its "
+                   "12-month change, mortgage rate and refinance incentive. State dq (Spark over 954M live "
+                   "loan-months): the state's share of live loans 30+ and 90+ days late last month and the 6-month "
+                   "change. Only data known by the observation month is used. State dq helps XGBoost on the crisis "
+                   "vintages, not the GRU.")
 
     # Observed vs predicted default rate by state (postprocess.py -> state_preds.csv).
-    sp_files = {"base features": f"{RES}/state_preds.csv", "+ macro features": f"{RES_MACRO}/state_preds.csv"}
+    sp_files = {"base features": f"{RES}/state_preds.csv", "+ macro features": f"{RES_MACRO}/state_preds.csv",
+                "+ macro + state dq": f"{RES_DQ}/state_preds.csv"}
     sp_files = {k_: v_ for k_, v_ in sp_files.items() if os.path.exists(v_)}
     if sp_files:
         st.subheader("Observed vs predicted default rate by state")
@@ -215,7 +223,8 @@ with tab_models:
 
     # Recalibration on the most recent fully observed year (postprocess.py -> recalibration.csv).
     rc = [pd.read_csv(f).assign(features=k_) for k_, f in
-          [("base", f"{RES}/recalibration.csv"), ("+ macro", f"{RES_MACRO}/recalibration.csv")] if os.path.exists(f)]
+          [("base", f"{RES}/recalibration.csv"), ("+ macro", f"{RES_MACRO}/recalibration.csv"),
+           ("+ macro + state dq", f"{RES_DQ}/recalibration.csv")] if os.path.exists(f)]
     if rc:
         st.subheader("Recalibrating on the latest observed year")
         rc = pd.concat(rc).query("experiment == @exp")
