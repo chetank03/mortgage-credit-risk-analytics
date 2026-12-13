@@ -167,6 +167,11 @@ python 06_dashboard/test_score.py <features.parquet> 05_model/results   # scorer
   pandemic peak, base models predict 2.6-3.1% for 2022-23 vs 0.73% actual. AUC unchanged.
 - By state, the 2007 backtest correlates only 0.14-0.25 with observed default rates: the models
   flag LA, MS, AL (Katrina in the training years), not NV, FL, AZ, CA. Pandemic: 0.83-0.85.
+- Adding each state's recent delinquency (`03_spark_etl/state_dq.py`: 30+/90+ share of live loans
+  last month and its 6-month change, from all 954M live loan-months) helps XGBoost: 2007 backtest
+  PR-AUC .385 -> .416, state correlation 0.17 -> 0.42. The GRU does not benefit (PR-AUC .418 -> .390).
+  Run: `python train_local.py features_sample.parquet --out results_dq --macro ../04_macro/macro_state_month.csv --dq state_dq.csv`,
+  then `python compare_runs.py results results_macro results_dq`.
 
 ## Data sources
 

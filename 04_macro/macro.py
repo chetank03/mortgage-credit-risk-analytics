@@ -24,6 +24,7 @@ FIPS = {"01": "AL", "02": "AK", "04": "AZ", "05": "AR", "06": "CA", "08": "CO", 
         "45": "SC", "46": "SD", "47": "TN", "48": "TX", "49": "UT", "50": "VT", "51": "VA", "53": "WA",
         "54": "WV", "55": "WI", "56": "WY", "72": "PR"}
 MACRO = ["hpi_chg", "mtm_ltv", "ur", "ur_chg12", "pmms", "rate_incentive", "pmms_chg_orig"]
+STATE_DQ = ["st_dq30", "st_dq90", "st_dq30_chg6"]
 START, END = 2000, 2026
 
 
@@ -84,6 +85,26 @@ def add_macro(df, macro):
     return out
 
 
+def add_state_dq(df, dq, min_n=200):
+    """Add STATE_DQ: the state's share of live loans 30+ / 90+ days late last month
+    (state_dq.csv from 03_spark_etl/state_dq.py; lagged 1 month), and the 6-month change.
+    State-months with fewer than min_n live loans are NaN."""
+    d = dq[dq.n >= min_n].assign(m=dq.period // 100 * 12 + dq.period % 100 - 1).set_index(["state", "m"])
+    st = df.state.astype(str).values
+    obs = (df.obs_period // 100 * 12 + df.obs_period % 100 - 1).values
+
+    def share(col, months):
+        idx = pd.MultiIndex.from_arrays([st, months])
+        return (d[col] / d.n).reindex(idx).values
+
+    out = df.copy()
+    out["st_dq30"] = share("dq30", obs - 1)
+    out["st_dq90"] = share("dq90", obs - 1)
+    out["st_dq30_chg6"] = out.st_dq30.values - share("dq30", obs - 7)
+    out[STATE_DQ] = out[STATE_DQ].astype("float32")
+    return out
+
+
 def _self_check():
     macro = pd.DataFrame({"state": ["CA"] * 30, "period": [200501 + i if i < 12 else 200601 + i - 12 for i in range(24)]
                           + [200701 + i for i in range(6)],
@@ -99,6 +120,14 @@ def _self_check():
     assert abs(r.pmms - 6.17) < 1e-6 and abs(r.rate_incentive - (6.5 - 6.17)) < 1e-5
     assert abs(r.pmms_chg_orig - 0.12) < 1e-5
     assert np.isnan(add_macro(df, macro).iloc[1].ur)                      # unknown state -> NaN
+    dq = pd.DataFrame({"state": ["CA"] * 12 + ["NV"], "period": [200601 + i for i in range(12)] + [200605],
+                       "n": [1000] * 12 + [50], "dq30": [10 * (i + 1) for i in range(12)] + [5], "dq90": [5] * 13})
+    r = add_state_dq(df, dq)
+    # obs Jun 2006 -> uses May 2006 (dq30 50/1000) and Nov 2005 (missing -> change NaN)
+    assert abs(r.st_dq30[0] - 0.05) < 1e-6 and abs(r.st_dq90[0] - 0.005) < 1e-6 and np.isnan(r.st_dq30_chg6[0])
+    assert np.isnan(r.st_dq30[1])                                          # NV has n < 200
+    r2 = add_state_dq(df.assign(obs_period=[200612, 200612]), dq).iloc[0]  # Nov 2006 110/1000 vs May 50/1000
+    assert abs(r2.st_dq30 - 0.11) < 1e-6 and abs(r2.st_dq30_chg6 - 0.06) < 1e-6
     print("macro self-check ok")
 
 

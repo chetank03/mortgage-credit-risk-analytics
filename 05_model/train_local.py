@@ -208,16 +208,22 @@ def main():
     ap.add_argument("--model", default="both", choices=["xgb", "gru", "both"])
     ap.add_argument("--out", default="results")
     ap.add_argument("--macro", help="macro_state_month.csv from 04_macro/macro.py; adds macro features")
+    ap.add_argument("--dq", help="state_dq.csv from 03_spark_etl/state_dq.py; adds state delinquency features")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     df, seq = load(a.features)
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "04_macro"))
     if a.macro:
-        import sys
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "04_macro"))
         from macro import MACRO, add_macro
         df = add_macro(df, pd.read_csv(a.macro))
         NUM.extend(MACRO)
         print("macro coverage:", df[MACRO].notna().mean().round(3).to_dict())
+    if a.dq:
+        from macro import STATE_DQ, add_state_dq
+        df = add_state_dq(df, pd.read_csv(a.dq))
+        NUM.extend(STATE_DQ)
+        print("state dq coverage:", df[STATE_DQ].notna().mean().round(3).to_dict())
     y = df.default12.values
     rows, lifts = [], []
     for exp_name, exp in EXPERIMENTS.items():
