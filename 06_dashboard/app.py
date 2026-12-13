@@ -188,6 +188,46 @@ with tab_models:
                    "and its 12-month change, mortgage rate and refinance incentive. Only data published by the "
                    "observation month is used.")
 
+    # Observed vs predicted default rate by state (postprocess.py -> state_preds.csv).
+    sp_files = {"base features": f"{RES}/state_preds.csv", "+ macro features": f"{RES_MACRO}/state_preds.csv"}
+    sp_files = {k_: v_ for k_, v_ in sp_files.items() if os.path.exists(v_)}
+    if sp_files:
+        st.subheader("Observed vs predicted default rate by state")
+        s1, s2, s3 = st.columns(3)
+        feats = s1.selectbox("Features", list(sp_files), key="sp_feat")
+        sp = pd.read_csv(sp_files[feats]).query("experiment == @exp and n >= 500")
+        sp_model = s2.selectbox("Model", sorted(sp.model.unique()), key="sp_model")
+        sp_test = s3.selectbox("Test slice", list(dict.fromkeys(sp.test)), key="sp_test")
+        sv = sp[(sp.model == sp_model) & (sp.test == sp_test)].assign(
+            observed=lambda d: 100 * d.observed, predicted=lambda d: 100 * d.predicted)
+        hi = float(max(sv.observed.max(), sv.predicted.max()))
+        m1, m2 = st.columns(2)
+        for col_, what in [(m1, "observed"), (m2, "predicted")]:
+            col_.plotly_chart(px.choropleth(sv, locations="state", locationmode="USA-states", scope="usa",
+                                            color=what, range_color=(0, hi), color_continuous_scale="Reds",
+                                            hover_data=["n", "observed", "predicted"],
+                                            title=f"{what.capitalize()} 12-month default rate (%)",
+                                            labels={what: "%"}), width="stretch")
+        r_ = np.corrcoef(sv.observed, sv.predicted)[0, 1] if len(sv) > 2 else float("nan")
+        st.caption(f"{len(sv)} states with at least 500 loan-years. Across states the predicted rate correlates "
+                   f"{r_:.2f} with the observed one; average observed {sv.observed.mean():.2f}% vs predicted "
+                   f"{sv.predicted.mean():.2f}% (unweighted by state). Same colour scale on both maps.")
+
+    # Recalibration on the most recent fully observed year (postprocess.py -> recalibration.csv).
+    rc = [pd.read_csv(f).assign(features=k_) for k_, f in
+          [("base", f"{RES}/recalibration.csv"), ("+ macro", f"{RES_MACRO}/recalibration.csv")] if os.path.exists(f)]
+    if rc:
+        st.subheader("Recalibrating on the latest observed year")
+        rc = pd.concat(rc).query("experiment == @exp")
+        show_rc = rc[["case", "features", "model", "method", "actual", "mean_pred", "ece", "roc_auc"]].copy()
+        for c_ in ["actual", "mean_pred"]:
+            show_rc[c_] = (100 * show_rc[c_]).round(2).astype(str) + "%"
+        st.dataframe(show_rc.round({"ece": 4, "roc_auc": 3}).rename(
+            columns={"mean_pred": "predicted", "ece": "calibration error"}), hide_index=True, width="stretch")
+        st.caption("Platt and isotonic recalibration, fitted on the latest year whose outcomes were fully known, then "
+                   "applied to later observations only. Both keep the ranking (AUC). They help when the regime "
+                   "persists and backfire when it reverses: fitted on the 2020 pandemic peak, they over-predict 2022-23.")
+
     lf = pd.read_csv(f"{RES}/lift.csv").query("experiment == @exp")
     sl = st.selectbox("Lift by decile: test slice", lf.test.unique())
     st.plotly_chart(px.bar(lf[lf.test == sl], x="decile", y="lift", color="model", barmode="group",

@@ -89,6 +89,12 @@ python train_local.py features_sample.parquet --out results_macro --macro ../04_
 About 15 minutes on an RTX 5070 Ti. Writes metrics, lift, importances, ROC/calibration plots,
 predictions and the saved models (`xgb_*.json`, `gru_*.pt`).
 
+Then recalibration and the state comparison (needs both results dirs):
+```bash
+python postprocess.py features_sample.parquet results results_macro
+```
+Writes `recalibration.csv`, `recalibration_*.png` and `state_preds.csv` into each results dir.
+
 ### 6. Hive (cluster)
 ```bash
 cd ~/project/hive && bash run_hive.sh      # needs macro_state_month.csv and ~/mr_*.tsv
@@ -156,6 +162,11 @@ python 06_dashboard/test_score.py <features.parquet> 05_model/results   # scorer
   vintage default rate correlates -0.90 with the state's 2006-11 house price drop.
 - Macro features raise AUC slightly and improve calibration under stress (2007 predicted
   1.7% -> 2.0-2.2%).
+- Recalibrating (isotonic/Platt) on the latest year with known outcomes helps only while the
+  regime persists: crisis 2009, GRU + macro 2.1% -> 2.5% vs 3.6% actual; but fit on the 2020
+  pandemic peak, base models predict 2.6-3.1% for 2022-23 vs 0.73% actual. AUC unchanged.
+- By state, the 2007 backtest correlates only 0.14-0.25 with observed default rates: the models
+  flag LA, MS, AL (Katrina in the training years), not NV, FL, AZ, CA. Pandemic: 0.83-0.85.
 
 ## Data sources
 
