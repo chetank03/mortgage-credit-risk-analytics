@@ -1,0 +1,20 @@
+# Raw Freddie Mac data may not be redistributed
+*.zip
+orig_*.txt
+perf_*.txt
+historical_data_*
+features_sample.parquet
+# Large or superseded model outputs
+05_model/results*/preds_*.parquet
+05_model/results_run1/
+05_model/results_v2/
+# Course material and drafts that are not code
+references/
+00_proposal/
+07_report/
+04_hive/
+# Python / OS
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

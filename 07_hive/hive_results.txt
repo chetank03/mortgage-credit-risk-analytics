@@ -1,0 +1,28 @@
+Hive results (database ck3399_nyu_edu, run 2026-12-13 on nyu-dataproc-m, beeline)
+
+Q1 vintage | loan_years | default_pct
+2005 7359202 1.94 | 2006 4328458 3.19 | 2007 3633987 4.3 | 2008 2647510 3.05
+2018 5039088 2.07 | 2019 6625529 2.34 | 2020 18277985 0.55 | 2021 18357869 0.67 | 2022 5844617 1.33
+
+Q2 hpi_since_origination | loan_years | default_pct
+1: fell >20%     674518  11.46
+2: fell 10-20%   874118   6.96
+3: fell 0-10%   4994299   3.62
+4: rose 0-20%  37903651   1.56
+5: rose >20%   27550941   0.59
+
+Q3 unemployment | loan_years | default_pct
+1: <4%    26396787 1.11
+2: 4-6%   32482297 1.13
+3: 6-8%    7029377 2.24
+4: 8-10%   3513992 3.59
+5: 10%+    2651295 5.06
+
+Q4 2007 vintage: state | loans | lifetime default_pct | HPI peak-to-trough %
+NV 11172 41.2 -55.2 | FL 77201 35.1 -44.3 | AZ 33650 30.8 -46.0 | PR 5151 26.0 NULL | CA 92597 23.1 -40.4
+GA 43801 20.7 -21.2 | RI 3806 20.3 -25.8 | MD 26994 19.4 -25.0 | NJ 31453 19.0 -20.0 | MI 40977 18.6 -29.0
+
+Q5 corr(2007 state default rate, state HPI change) = -0.903 over 52 states
+
+Q6 monthly current -> 30 days late %
+2005 1.04 | 2006 1.38 | 2007 1.55 | 2008 1.19 | 2018 0.71 | 2019 0.63 | 2020 0.32 | 2021 0.42 | 2022 0.64
