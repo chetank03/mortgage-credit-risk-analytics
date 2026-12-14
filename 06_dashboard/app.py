@@ -31,6 +31,42 @@ MODEL_ORDER = ["Logistic Regression (MLlib)", "GBT (MLlib)", "XGBoost (GPU)", "G
 
 st.set_page_config(page_title="Mortgage Default Risk", layout="wide")
 
+# Colours: validated categorical slots in fixed order, one blue ramp for magnitude,
+# a blue/red pair for "lowers / raises risk". Each model keeps its colour on every chart.
+SLOT = ["#257de0", "#f47230", "#00b894", "#f2a600"]
+MODEL_COLORS = dict(zip(MODEL_ORDER, SLOT))
+BLUES = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
+RAISES, LOWERS = "#ec4647", "#257de0"
+INK, MUTED, GRID = "#1b2a41", "#5b6577", "#e6e9ef"
+
+
+def style(fig, legend=True, height=None):
+    """Quiet axes and grid, readable hover, legend in one row above the plot."""
+    fig.update_layout(font=dict(color=INK, size=13), plot_bgcolor="white", paper_bgcolor="white",
+                      margin=dict(l=10, r=10, b=10,
+                                  t=(85 if legend else 50) if fig.layout.title.text else 30),
+                      hoverlabel=dict(bgcolor="white", font_color=INK, bordercolor=GRID),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, title_text=""),
+                      showlegend=legend, title_font=dict(size=15, color=INK))
+    if height:
+        fig.update_layout(height=height)
+    fig.update_xaxes(showgrid=False, linecolor=GRID, tickfont_color=MUTED, title_font_color=MUTED)
+    fig.update_yaxes(gridcolor=GRID, zeroline=False, linecolor=GRID, tickfont_color=MUTED,
+                     title_font_color=MUTED)
+    return fig
+
+
+def us_map(df, color, title, rng=None, hover=None):
+    fig = px.choropleth(df, locations="state", locationmode="USA-states", scope="usa", color=color,
+                        color_continuous_scale=BLUES, range_color=rng, hover_data=hover, title=title,
+                        labels={color: "%"})
+    fig.update_traces(marker_line_color="white", marker_line_width=0.8)
+    fig.update_geos(bgcolor="white", lakecolor="white", showlakes=False)
+    return style(fig, legend=False).update_layout(coloraxis_colorbar=dict(thickness=10, len=0.7, title=""))
+
+
+PCT = st.column_config.NumberColumn(format="%.1f%%")
+
 
 @st.cache_data
 def rates():
@@ -75,20 +111,20 @@ def models():
 
 
 st.title("Mortgage default risk at scale")
-st.caption("Freddie Mac Single-Family Loan-Level Data, vintages 2005-2008 and 2018-2022. "
-           "CS-GY 6513 Big Data, Fall 2026.")
+st.markdown("Which US mortgages go 90+ days late in the next 12 months? Freddie Mac loan-level data for "
+            "17.9M loans, vintages 2005-2008 and 2018-2022, processed on the NYU Dataproc cluster.")
 tab_pipe, tab_mr, tab_hive, tab_models, tab_score = st.tabs(
     ["Pipeline", "MapReduce insights", "Hive + macro", "Model results", "Score a loan"])
 
 # ---------------------------------------------------------------- Pipeline
 with tab_pipe:
     c = st.columns(4)
-    c[0].metric("Quarters ingested", "36")
-    c[1].metric("Loan-year panel rows", "72.1M")
-    c[2].metric("Vintages", "9")
-    c[3].metric("Models compared", "4")
+    c[0].metric("Loans", "17.9M", border=True)
+    c[1].metric("Monthly records", "946M", border=True)
+    c[2].metric("Parquet in HDFS", "6.1 GB", border=True)
+    c[3].metric("Loan-year panel", "72.1M rows", border=True)
     st.graphviz_chart("""
-    digraph { rankdir=LR; node [shape=box, style="rounded,filled", fillcolor="#eef3fb", fontname="Helvetica"];
+    digraph { rankdir=LR; bgcolor="transparent"; node [shape=box, style="rounded,filled", fillcolor="#eef4fc", color="#9dc8f7", fontcolor="#1b2a41", fontname="Helvetica"]; edge [color="#8a94a6"];
       fm [label="Freddie Mac\\nSFLLD zips"]; hdfs [label="HDFS Parquet\\n(Snappy, vintage/quarter)"];
       mr [label="Hadoop Streaming\\nMapReduce"]; spark [label="Spark features\\nloan-year panel"];
       mllib [label="Spark MLlib\\nLR + GBT"]; pc [label="GPU PC\\nXGBoost + GRU"]; dash [label="This dashboard"];
@@ -108,31 +144,33 @@ with tab_mr:
     by_v["Default %"] = 100 * by_v.defaulted / by_v.loans
     by_v["Prepay %"] = 100 * by_v.prepaid / by_v.loans
     st.subheader("Lifetime outcome by vintage")
-    st.plotly_chart(px.bar(by_v.reset_index().melt("vintage", ["Default %", "Prepay %"]),
-                           x="vintage", y="value", color="variable", barmode="group",
-                           labels={"value": "% of loans", "vintage": "Vintage", "variable": ""})
-                    .update_xaxes(type="category"),
-                    width="stretch")
+    fig = px.bar(by_v.reset_index().melt("vintage", ["Default %", "Prepay %"]),
+                 x="vintage", y="value", color="variable", barmode="group",
+                 color_discrete_sequence=SLOT, labels={"value": "% of loans", "vintage": "Vintage"},
+                 hover_data={"value": ":.1f"})
+    fig.update_traces(marker_line_color="white", marker_line_width=2, marker_cornerradius=4)
+    st.plotly_chart(style(fig).update_xaxes(type="category"), width="stretch")
 
     left, right = st.columns(2)
     with left:
         v = st.select_slider("Vintage (map)", sorted(r.vintage.unique()), value=2007)
         rv = r[r.vintage == v].assign(rate=lambda d: 100 * d.defaulted / d.loans)
-        fig = px.choropleth(rv, locations="state", locationmode="USA-states", scope="usa",
-                            color="rate", color_continuous_scale="Reds", hover_data=["loans", "defaulted"],
-                            labels={"rate": "Default %"})
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(us_map(rv, "rate", f"Share of {v} loans that ever defaulted",
+                               hover={"loans": ":,", "defaulted": ":,", "rate": ":.1f"}), width="stretch")
         top = rv[rv.loans >= 1000].nlargest(5, "rate")[["state", "loans", "rate"]]
-        st.dataframe(top.rename(columns={"rate": "Default %"}).round(1), hide_index=True)
+        st.dataframe(top.rename(columns={"rate": "Default %"}), hide_index=True,
+                     column_config={"Default %": PCT, "loans": st.column_config.NumberColumn(format="localized")})
     with right:
         tv = st.select_slider("Vintage (transitions)", sorted(r.vintage.unique()), value=2007)
         t = transitions().query("vintage == @tv").pivot_table(index="frm", columns="to", values="n", aggfunc="sum")
         t = t.reindex(index=[s for s in STATES if s in t.index], columns=[s for s in STATES if s in t.columns])
         t = 100 * t.div(t.sum(axis=1), axis=0)
-        st.plotly_chart(px.imshow(t.round(2), text_auto=True, color_continuous_scale="Blues",
-                                  labels={"x": "Next month", "y": "This month", "color": "%"})
-                        .update_xaxes(type="category").update_yaxes(type="category"),
-                        width="stretch")
+        fig = px.imshow(t.round(2), text_auto=".1f", color_continuous_scale=BLUES, aspect="auto",
+                        labels={"x": "Next month", "y": "This month", "color": "%"},
+                        title=f"Month-to-month status changes, {tv} vintage (%)")
+        fig.update_traces(xgap=2, ygap=2)
+        st.plotly_chart(style(fig, legend=False).update_xaxes(type="category").update_yaxes(type="category")
+                        .update_layout(coloraxis_showscale=False), width="stretch")
         st.caption("Monthly transition probabilities, row-normalized.")
 
 # ---------------------------------------------------------------- Hive + macro
@@ -141,20 +179,26 @@ with tab_hive:
                "unemployment (BLS) and the 30-year mortgage rate (Freddie Mac PMMS). All 72M loan-years.")
     h1, h2 = st.columns(2)
     q2 = pd.read_csv(f"{HIVE}/q2_hpi.csv")
-    h1.plotly_chart(px.bar(q2, x="bucket", y="default_pct", text="default_pct",
-                           title="12-month default rate by state house price change since origination",
-                           labels={"bucket": "", "default_pct": "Default %"}), width="stretch")
+    def hive_bar(df, title):
+        fig = px.bar(df, x="bucket", y="default_pct", text="default_pct", title=title,
+                     color_discrete_sequence=SLOT, labels={"bucket": "", "default_pct": "Default %"})
+        fig.update_traces(texttemplate="%{y:.1f}%", textposition="outside", textfont_color=INK,
+                          marker_cornerradius=4, cliponaxis=False)
+        return style(fig, legend=False)
+    h1.plotly_chart(hive_bar(q2, "12-month default rate by house price change since origination"),
+                    width="stretch")
     q3 = pd.read_csv(f"{HIVE}/q3_unemployment.csv")
-    h2.plotly_chart(px.bar(q3, x="bucket", y="default_pct", text="default_pct",
-                           title="12-month default rate by state unemployment rate",
-                           labels={"bucket": "", "default_pct": "Default %"}), width="stretch")
+    h2.plotly_chart(hive_bar(q3, "12-month default rate by state unemployment rate"), width="stretch")
     sd = state_drop()
     corr = np.corrcoef(sd.default_pct, sd.hpi_drop_pct)[0, 1]
-    st.plotly_chart(px.scatter(sd, x="hpi_drop_pct", y="default_pct", text="state", size="loans",
-                               title=f"2007 vintage by state: lifetime default vs house price drop (corr {corr:.2f})",
-                               labels={"hpi_drop_pct": "House price change, 2006-07 peak to 2008-11 trough (%)",
-                                       "default_pct": "Ever defaulted (%)"}).update_traces(textposition="top center"),
-                    width="stretch")
+    fig = px.scatter(sd, x="hpi_drop_pct", y="default_pct", text="state", size="loans", size_max=28,
+                     color_discrete_sequence=SLOT,
+                     title=f"2007 vintage by state: lifetime default vs house price drop (correlation {corr:.2f})",
+                     labels={"hpi_drop_pct": "House price change, 2006-07 peak to 2008-11 trough (%)",
+                             "default_pct": "Ever defaulted (%)"})
+    fig.update_traces(textposition="top center", textfont=dict(size=10, color=MUTED),
+                      marker=dict(opacity=0.85, line=dict(color="white", width=2)))
+    st.plotly_chart(style(fig, legend=False, height=480), width="stretch")
 
 # ---------------------------------------------------------------- Models
 with tab_models:
@@ -164,12 +208,23 @@ with tab_models:
     me = m[m.experiment == exp]
     metric = st.radio("Metric", ["roc_auc", "pr_auc"], horizontal=True,
                       format_func={"roc_auc": "ROC-AUC", "pr_auc": "PR-AUC"}.get)
-    st.plotly_chart(px.bar(me, x="test", y=metric, color="model", barmode="group",
-                           category_orders={"model": MODEL_ORDER}, labels={"test": "Test slice"})
-                    .update_yaxes(range=[0.5, 0.9] if metric == "roc_auc" else [0, 0.45]),
-                    width="stretch")
-    show = me.pivot_table(index="test", columns="model", values=["roc_auc", "pr_auc"], sort=False).round(3)
-    st.dataframe(show, width="stretch")
+    best = me.loc[me.groupby("test")[metric].idxmax()]
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Best model on most slices", best.model.mode().iat[0].split(" (")[0],
+              f"top on {best.model.value_counts().iat[0]} of {len(best)} slices", delta_color="off", delta_arrow="off", border=True)
+    k2.metric(f"Best {'ROC-AUC' if metric == 'roc_auc' else 'PR-AUC'}", f"{me[metric].max():.3f}",
+              me.loc[me[metric].idxmax(), "test"], delta_color="off", delta_arrow="off", border=True)
+    k3.metric("Test slices", f"{me.test.nunique()}", "out of time, never random", delta_color="off", delta_arrow="off", border=True)
+    # A dot plot, not bars: AUC differences are small, and bars would need a cut-off axis.
+    fig = px.scatter(me, x="test", y=metric, color="model", symbol="model",
+                     category_orders={"model": MODEL_ORDER}, color_discrete_map=MODEL_COLORS,
+                     labels={"test": "Test slice", metric: "ROC-AUC" if metric == "roc_auc" else "PR-AUC"},
+                     hover_data={metric: ":.3f"})
+    fig.update_traces(marker=dict(size=13, line=dict(color="white", width=2)))
+    st.plotly_chart(style(fig, height=420), width="stretch")
+    show = me.pivot_table(index="test", columns="model", values=metric, sort=False)[MODEL_ORDER]
+    st.dataframe(show, width="stretch",
+                 column_config={m_: st.column_config.NumberColumn(format="%.3f") for m_ in MODEL_ORDER})
 
     runs = [(lbl, f"{d}/metrics.csv") for lbl, d in
             [("base", RES), ("+ macro", RES_MACRO), ("+ macro + state dq", RES_DQ)] if os.path.exists(f"{d}/metrics.csv")]
@@ -211,11 +266,8 @@ with tab_models:
         hi = float(max(sv.observed.max(), sv.predicted.max()))
         m1, m2 = st.columns(2)
         for col_, what in [(m1, "observed"), (m2, "predicted")]:
-            col_.plotly_chart(px.choropleth(sv, locations="state", locationmode="USA-states", scope="usa",
-                                            color=what, range_color=(0, hi), color_continuous_scale="Reds",
-                                            hover_data=["n", "observed", "predicted"],
-                                            title=f"{what.capitalize()} 12-month default rate (%)",
-                                            labels={what: "%"}), width="stretch")
+            col_.plotly_chart(us_map(sv, what, f"{what.capitalize()} 12-month default rate (%)", (0, hi),
+                                     {"n": ":,", "observed": ":.2f", "predicted": ":.2f"}), width="stretch")
         r_ = np.corrcoef(sv.observed, sv.predicted)[0, 1] if len(sv) > 2 else float("nan")
         st.caption(f"{len(sv)} states with at least 500 loan-years. Across states the predicted rate correlates "
                    f"{r_:.2f} with the observed one; average observed {sv.observed.mean():.2f}% vs predicted "
@@ -239,8 +291,11 @@ with tab_models:
 
     lf = pd.read_csv(f"{RES}/lift.csv").query("experiment == @exp")
     sl = st.selectbox("Lift by decile: test slice", lf.test.unique())
-    st.plotly_chart(px.bar(lf[lf.test == sl], x="decile", y="lift", color="model", barmode="group",
-                           labels={"decile": "Risk decile (1 = riskiest)"}), width="stretch")
+    fig = px.bar(lf[lf.test == sl], x="decile", y="lift", color="model", barmode="group",
+                 color_discrete_map={"XGBoost": MODEL_COLORS[MODEL_ORDER[2]], "GRU": MODEL_COLORS[MODEL_ORDER[3]]},
+                 labels={"decile": "Risk decile (1 = riskiest)", "lift": "Lift over average"})
+    fig.update_traces(marker_line_color="white", marker_line_width=2, marker_cornerradius=4)
+    st.plotly_chart(style(fig).update_xaxes(dtick=1), width="stretch")
     st.image(f"{RES}/{exp}_roc.png")
     st.image(f"{RES}/{exp}_calibration.png")
 
@@ -289,14 +344,19 @@ with tab_score:
 
     base = 100 * metrics().query("experiment == 'pre2020'").default_rate.mean()
     r1, r2, r3 = st.columns(3)
-    r1.metric("XGBoost", f"{100 * p_xgb:.2f}%", f"{p_xgb * 100 / base:.1f}x average", delta_color="off")
-    r2.metric("GRU", f"{100 * p_gru:.2f}%", f"{p_gru * 100 / base:.1f}x average", delta_color="off")
-    r3.metric("Average test default rate", f"{base:.1f}%")
+    r1.metric("XGBoost: chance of default", f"{100 * p_xgb:.2f}%", f"{p_xgb * 100 / base:.1f}x average",
+              delta_color="off", delta_arrow="off", border=True)
+    r2.metric("GRU: chance of default", f"{100 * p_gru:.2f}%", f"{p_gru * 100 / base:.1f}x average",
+              delta_color="off", delta_arrow="off", border=True)
+    r3.metric("Average test default rate", f"{base:.1f}%", border=True)
 
     ctr = contributions(loan, (xg, net, g))
     ctr = ctr[ctr.abs().nlargest(10).index].sort_values()
-    st.plotly_chart(px.bar(x=ctr.values, y=ctr.index, orientation="h", color=ctr.values > 0,
-                           color_discrete_map={True: "#d62728", False: "#2ca02c"},
-                           labels={"x": "Push on log-odds of default (XGBoost SHAP)", "y": ""},
-                           title="Why: top 10 drivers of the XGBoost score")
-                    .update_layout(showlegend=False), width="stretch")
+    fig = px.bar(x=ctr.values, y=ctr.index, orientation="h",
+                 color=np.where(ctr.values > 0, "Raises risk", "Lowers risk"),
+                 color_discrete_map={"Raises risk": RAISES, "Lowers risk": LOWERS},
+                 labels={"x": "Push on log-odds of default (XGBoost SHAP)", "y": ""},
+                 title="Why: top 10 drivers of the XGBoost score")
+    fig.update_traces(marker_cornerradius=4)
+    st.plotly_chart(style(fig, height=420).update_xaxes(showgrid=True, gridcolor=GRID, zeroline=True,
+                                                        zerolinecolor=MUTED), width="stretch")
